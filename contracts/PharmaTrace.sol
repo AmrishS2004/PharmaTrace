@@ -20,8 +20,17 @@ import "./IPharmaTrace.sol";
  *   6. Verification      - anyone (including consumers with no role) can look
  *                          up a batch ID and see its status and history.
  *
- * Status: draft for the design milestone. Core flow is implemented; items
- * marked TODO are planned for the next milestone.
+ * Design decisions:
+ *   - Access control is a simple role mapping checked by modifiers, because
+ *     each wallet has exactly one role and only the admin assigns roles.
+ *   - Batches are keyed by keccak256(batchId) so lookups by the string on
+ *     the package are cheap, and the readable ID is still stored for display.
+ *   - Custody changes in two steps (ship, then receive), so the history shows
+ *     both the shipment and the confirmed delivery.
+ *   - Expired batches cannot be shipped or dispensed. Receiving is still
+ *     allowed so goods already in transit can be accepted, held or recalled.
+ *   - All failures use custom errors (declared in IPharmaTrace) so callers
+ *     get a structured reason instead of a bare revert.
  */
 contract PharmaTrace is IPharmaTrace {
     // ------------------------------------------------------------------
@@ -44,19 +53,11 @@ contract PharmaTrace is IPharmaTrace {
     /// All registered batch keys, kept so the frontend can list batches.
     bytes32[] private batchKeys;
 
-    // ------------------------------------------------------------------
-    // Errors (cheaper than revert strings and easier to read in Remix)
-    // ------------------------------------------------------------------
+    /// Longest batch ID accepted, in bytes. Keeps storage and event costs bounded.
+    uint256 public constant MAX_BATCH_ID_LENGTH = 64;
 
-    error NotAdmin();
-    error WrongRole(Role required, Role actual);
-    error BatchAlreadyExists(string batchId);
-    error BatchNotFound(string batchId);
-    error NotCustodian();
-    error NotPendingReceiver();
-    error InvalidStatus(Status current);
-    error InvalidRoute(Role fromRole, Role toRole);
-    error InvalidInput(string reason);
+    // Errors are declared in IPharmaTrace so the interface, this contract and
+    // the frontend ABI all share one definition.
 
     // ------------------------------------------------------------------
     // Modifiers
@@ -119,7 +120,11 @@ contract PharmaTrace is IPharmaTrace {
         uint64 expiryDate
     ) external onlyRole(Role.Manufacturer) {
         if (bytes(batchId).length == 0) revert InvalidInput("empty batchId");
+        if (bytes(batchId).length > MAX_BATCH_ID_LENGTH) revert InvalidInput("batchId too long");
+        if (bytes(drugName).length == 0) revert InvalidInput("empty drugName");
         if (expiryDate <= manufactureDate) revert InvalidInput("expiry before manufacture");
+        // Registering stock that is already expired is almost certainly a data entry mistake.
+        if (expiryDate <= block.timestamp) revert InvalidInput("already expired");
 
         bytes32 key = _key(batchId);
         if (batches[key].status != Status.None) revert BatchAlreadyExists(batchId);
@@ -152,6 +157,8 @@ contract PharmaTrace is IPharmaTrace {
         if (b.currentCustodian != msg.sender) revert NotCustodian();
         // A batch can only leave a custodian once it is fully in their hands.
         if (b.status != Status.Registered && b.status != Status.Received) revert InvalidStatus(b.status);
+        if (to == msg.sender) revert InvalidInput("cannot ship to self");
+        if (block.timestamp >= b.expiryDate) revert BatchExpired(b.expiryDate);
 
         // Enforce the supply-chain route based on the roles of sender and receiver.
         Role fromRole = roles[msg.sender];
@@ -193,8 +200,8 @@ contract PharmaTrace is IPharmaTrace {
 
         if (b.currentCustodian != msg.sender) revert NotCustodian();
         if (b.status != Status.Received) revert InvalidStatus(b.status);
-        // TODO (next milestone): decide whether expired batches should be
-        // blocked here, e.g. require(block.timestamp < b.expiryDate).
+        // Expired medicine must never reach a patient.
+        if (block.timestamp >= b.expiryDate) revert BatchExpired(b.expiryDate);
 
         b.status = Status.Dispensed;
 
@@ -212,8 +219,9 @@ contract PharmaTrace is IPharmaTrace {
         Batch storage b = batches[key];
 
         // Only the manufacturer that registered the batch can recall it.
-        if (b.manufacturer != msg.sender) revert NotCustodian();
+        if (b.manufacturer != msg.sender) revert NotManufacturer();
         if (b.status == Status.Dispensed || b.status == Status.Recalled) revert InvalidStatus(b.status);
+        if (bytes(reason).length == 0) revert InvalidInput("empty reason");
 
         b.status = Status.Recalled;
         b.pendingCustodian = address(0);
@@ -249,7 +257,8 @@ contract PharmaTrace is IPharmaTrace {
         batchExists(batchId)
         returns (CustodyRecord[] memory)
     {
-        // TODO (next milestone): add pagination if histories get long.
+        // No pagination: a batch has one entry per handoff, so a full supply
+        // chain is around ten entries, and view calls cost no gas.
         return histories[_key(batchId)];
     }
 
@@ -258,8 +267,9 @@ contract PharmaTrace is IPharmaTrace {
         return batchKeys.length;
     }
 
-    /// Returns the batch ID at a given index, so the frontend can list all batches.
+    /// @inheritdoc IPharmaTrace
     function batchIdAt(uint256 index) external view returns (string memory) {
+        if (index >= batchKeys.length) revert InvalidInput("index out of range");
         return batches[batchKeys[index]].batchId;
     }
 

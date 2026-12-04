@@ -64,6 +64,35 @@ interface IPharmaTrace {
     }
 
     // ------------------------------------------------------------------
+    // Errors
+    // Custom errors are cheaper than revert strings and carry structured
+    // data, so the frontend can turn them into readable messages.
+    // ------------------------------------------------------------------
+
+    /// Caller is not the admin (deployer).
+    error NotAdmin();
+    /// Caller does not hold the role this function needs.
+    error WrongRole(Role required, Role actual);
+    /// A batch with this ID was already registered.
+    error BatchAlreadyExists(string batchId);
+    /// No batch with this ID was ever registered.
+    error BatchNotFound(string batchId);
+    /// Caller is not the wallet currently holding the batch.
+    error NotCustodian();
+    /// Caller is not the wallet the batch was shipped to.
+    error NotPendingReceiver();
+    /// Caller is not the manufacturer that registered the batch.
+    error NotManufacturer();
+    /// The batch is in a state that does not allow this action.
+    error InvalidStatus(Status current);
+    /// Shipping between these two roles is not allowed.
+    error InvalidRoute(Role fromRole, Role toRole);
+    /// The batch is past its expiry date, so it cannot move forward.
+    error BatchExpired(uint64 expiryDate);
+    /// An argument failed validation; `reason` says which one.
+    error InvalidInput(string reason);
+
+    // ------------------------------------------------------------------
     // Events (the frontend listens to these to show live updates)
     // ------------------------------------------------------------------
 
@@ -94,7 +123,9 @@ interface IPharmaTrace {
     // ------------------------------------------------------------------
 
     /// Manufacturer creates a new batch. The caller becomes both the
-    /// manufacturer and the first custodian. Fails if the ID already exists.
+    /// manufacturer and the first custodian. Fails if the ID already exists,
+    /// if the ID or drug name is empty, if the ID is longer than 64 bytes,
+    /// or if the expiry date is not after both the manufacture date and now.
     function registerBatch(
         string calldata batchId,
         string calldata drugName,
@@ -105,18 +136,22 @@ interface IPharmaTrace {
     /// Current custodian sends the batch to the next party. This starts a
     /// two-step handoff: custody only moves once the receiver confirms.
     /// Allowed routes: Manufacturer -> Distributor, Distributor -> Distributor,
-    /// Distributor -> Pharmacy.
+    /// Distributor -> Pharmacy. Expired batches cannot be shipped, and a
+    /// custodian cannot ship to themselves.
     function shipBatch(string calldata batchId, address to, string calldata note) external;
 
     /// The pending receiver confirms delivery, which makes them the custodian.
+    /// Receiving is still allowed after expiry, so goods already on the road
+    /// can be accepted and then held or recalled.
     function receiveBatch(string calldata batchId) external;
 
     /// A pharmacy holding the batch marks it as dispensed to patients.
-    /// This is the final state.
+    /// This is the final state. Expired batches cannot be dispensed.
     function dispenseBatch(string calldata batchId) external;
 
     /// The original manufacturer flags a batch as recalled (for example, a
-    /// quality problem). A recalled batch can no longer be shipped or dispensed.
+    /// quality problem). A recall needs a reason. A recalled batch can no
+    /// longer be shipped, received or dispensed.
     function recallBatch(string calldata batchId, string calldata reason) external;
 
     // ------------------------------------------------------------------
@@ -139,4 +174,8 @@ interface IPharmaTrace {
 
     /// Number of batches registered so far.
     function totalBatches() external view returns (uint256);
+
+    /// Batch ID at a given position in registration order, so the frontend
+    /// can list every batch. Valid indexes are 0 to totalBatches() - 1.
+    function batchIdAt(uint256 index) external view returns (string memory);
 }

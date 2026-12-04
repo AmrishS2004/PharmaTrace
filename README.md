@@ -8,113 +8,226 @@ A blockchain-based provenance system for pharmaceutical supply chains, built for
 
 Medicines pass through manufacturers, distributors and pharmacies, and each of them usually keeps its own records. That makes it hard to confirm where a batch came from, who handled it, or whether a package is counterfeit.
 
-PharmaTrace keeps one shared record on a blockchain. Each medicine batch gets a unique ID when the manufacturer registers it. Every step after that (shipment, receipt, dispensing and recall) is recorded by a Solidity smart contract on the Polygon Amoy testnet. Any participant, or a consumer holding the package, can look up the batch ID and see its full chain of custody without trusting a single company's database.
+PharmaTrace keeps one shared record on a blockchain. Each medicine batch gets a unique ID when the manufacturer registers it. Every step after that (shipment, receipt, dispensing and recall) is recorded by a Solidity smart contract. Any participant, or a consumer holding the package, can look up the batch ID and see its full chain of custody without trusting a single company's database.
 
-Main features:
+### Features
 
-- **Role-based permissions:** the admin assigns wallets as Manufacturer, Distributor or Pharmacy, and each function checks the caller's role.
-- **Batch registration:** manufacturers register batches with an ID, drug name, manufacture date and expiry date.
-- **Custody transfer:** a two-step ship and receive handoff, so custody only changes when the receiver confirms delivery. Batches can only move downstream (Manufacturer to Distributor to Pharmacy).
-- **Status updates:** pharmacies mark batches as dispensed, and manufacturers can recall a batch.
-- **Provenance verification:** anyone can check a batch ID. An unregistered ID is flagged as a possible counterfeit.
-- **Event logging:** every step emits an event and is stored in an on-chain history.
+- **Role-based access control:** the admin assigns wallets as Manufacturer, Distributor or Pharmacy. Every write function checks the caller's role.
+- **Batch registration:** manufacturers register batches with an ID, drug name, manufacture date and expiry date. Inputs are validated (unique ID, length limit, non-empty name, sensible dates).
+- **Two-step custody transfer:** shipping only names a pending receiver. Custody moves when that receiver confirms delivery, so nobody can push responsibility onto someone who never got the goods.
+- **Downstream-only routes:** Manufacturer to Distributor, Distributor to Distributor or Pharmacy. Anything else is rejected.
+- **Dispensing and expiry:** pharmacies mark batches as dispensed. Expired batches cannot be shipped or dispensed.
+- **Recalls:** the manufacturer that registered a batch can recall it with a reason. A recalled batch can no longer move.
+- **Provenance verification:** anyone can check a batch ID, with or without a wallet. An unregistered ID is flagged as a possible counterfeit.
+- **Event logging and live updates:** every step emits an event and is stored in an on-chain history. The web page shows a live activity feed and refreshes by itself when anyone changes a batch.
+- **Readable errors:** the contract uses custom errors, and the web page turns each one into a plain-English message before MetaMask even opens.
+
+## How it works
+
+```
+registerBatch          shipBatch           receiveBatch        dispenseBatch
+ (Manufacturer)  -->  (custodian)   -->   (receiver)    -->   (Pharmacy)
+  Registered          InTransit           Received            Dispensed
+                          ^                   |
+                          |___ shipBatch _____|   (Distributor to Distributor or Pharmacy)
+
+recallBatch (original Manufacturer): any state except Dispensed  -->  Recalled
+```
+
+| Layer | Component | Responsibility |
+| --- | --- | --- |
+| On-chain | `contracts/PharmaTrace.sol` | Roles, batch records, custody transfers, history, events |
+| Off-chain | `frontend/` (HTML + ethers.js) | Role-specific forms, verification, batch list, activity feed |
+| Off-chain | MetaMask | Holds keys and signs transactions |
+
+More detail on components, routes and design decisions is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Repository structure
 
 ```
 PharmaTrace/
 ├── contracts/
-│   ├── IPharmaTrace.sol      # Interface: enums, structs, events, function signatures
-│   └── PharmaTrace.sol       # Draft implementation of the contract
+│   ├── IPharmaTrace.sol      # Interface: enums, structs, custom errors, events, function signatures
+│   └── PharmaTrace.sol       # Implementation: storage, modifiers, lifecycle functions, queries
 ├── frontend/
 │   ├── index.html            # Web interface with a section per role
-│   ├── app.js                # MetaMask connection and contract calls (ethers.js)
-│   ├── style.css             # Basic styling
-│   └── abi/PharmaTrace.json  # Contract ABI used by the frontend
+│   ├── app.js                # Wallet connection, contract calls, error messages, live updates
+│   ├── config.js             # Which network to use and the deployed contract addresses
+│   ├── style.css             # Styling
+│   └── abi/PharmaTrace.json  # Contract ABI (generated by npm run compile)
+├── scripts/
+│   ├── compile.js            # Compiles the contracts and writes the ABI
+│   └── deploy-local.js       # Deploys to a local chain, grants demo roles, updates config.js
+├── test/                     # Automated tests (npm test)
 ├── docs/
 │   └── architecture.md       # Components, lifecycle and design decisions
+├── package.json
 └── README.md
 ```
 
-## Dependencies
+## Prerequisites
 
-| Tool | Purpose |
+| Tool | Why |
 | --- | --- |
-| [Remix IDE](https://remix.ethereum.org) | Compile and deploy the contract in the browser |
-| Solidity 0.8.20 or newer | Contract language (tested with 0.8.24) |
-| [MetaMask](https://metamask.io) | Wallet for signing transactions |
-| Polygon Amoy testnet | Test network, no real cryptocurrency needed |
-| Test POL from the [Polygon faucet](https://faucet.polygon.technology) | Pays gas on Amoy |
-| [ethers.js 6](https://docs.ethers.org/v6/) | Frontend library, loaded from a CDN, no install needed |
-| Python 3 or any static file server | Serves the frontend locally |
+| [Node.js](https://nodejs.org) 18 or newer | Runs the tests, the compiler and the local chain |
+| Python 3 | Serves the web page (`python3 -m http.server`) |
+| [MetaMask](https://metamask.io) in Chrome, Edge or Firefox | Signs transactions |
+| [Remix IDE](https://remix.ethereum.org) (optional) | Deploying to Polygon Amoy from the browser |
 
-No Node.js packages are required for the current draft.
+All Node packages (Solidity compiler 0.8.24, Ganache, ethers.js) install with `npm install`. The web page loads ethers.js from a CDN, so it needs no build step.
 
-## Setup
+## Quick start: run it locally
 
-1. Install MetaMask in your browser and create at least four test accounts: admin, manufacturer, distributor and pharmacy.
-2. Add Polygon Amoy to MetaMask. The frontend can add it for you, or add it manually:
-   - Network name: Polygon Amoy Testnet
+This runs everything on your own computer with a local test chain (Ganache) and free test accounts.
+
+**1. Install dependencies** (once):
+
+```
+npm install
+```
+
+**2. Start the local chain** in its own terminal and leave it running:
+
+```
+npm run chain
+```
+
+Wait for `RPC Listening on 127.0.0.1:8545`. Ganache may print a "µWS is not compatible" warning first. It is harmless.
+
+**3. Deploy the contract** in a second terminal:
+
+```
+npm run deploy:local
+```
+
+This compiles the contract, deploys it from the admin account, grants the Manufacturer, Distributor and Pharmacy roles, and writes the new address into `frontend/config.js`.
+
+**4. Serve the web page** in a third terminal:
+
+```
+npm run web
+```
+
+Open `http://localhost:8000`. You can already verify batches without a wallet.
+
+**5. Set up MetaMask.** Click **Connect MetaMask** on the page. MetaMask offers to add the "Ganache Local" network (chain ID 1337). Approve it. Then import these accounts (account menu > Add account > Import account > paste the private key):
+
+| Role | Address | Private key |
+| --- | --- | --- |
+| Admin | `0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1` | `0x4f3edf983ac636a65a842ce7c78d9aa706d3b113bce9c46f30d7d21715b23b1d` |
+| Manufacturer | `0xFFcf8FDEE72ac11b5c542428B35EEF5769C409f0` | `0x6cbed15c793ce57650b9877cf6fa156fbef513c4e6134f022a85b1ffdd59b2a1` |
+| Distributor | `0x22d491Bde2303f2f43325b2108D26f1eAbA1e32b` | `0x6370fd033278c143179d81c5526140625662b8daa446c22ee2d73db3707e620c` |
+| Pharmacy | `0xE11BA2b4D45Eaed5996Cd0823791E0C93114882d` | `0x646f1ce2fdad0e6deeeb5c7e8e5543bdde65e86029e2fd9fc169899c440a7913` |
+
+These are Ganache's public deterministic test keys. Never send real funds to them.
+
+Each restart of `npm run chain` starts a fresh chain. After restarting it, run `npm run deploy:local` again, and in MetaMask go to **Settings > Advanced > Clear activity tab data** so MetaMask's transaction count matches the new chain.
+
+## Using the app
+
+Switch between accounts in MetaMask to act as each stakeholder. The page picks up the switch by itself and shows only the forms that role may use.
+
+1. **Manufacturer:** register a batch (for example `PT-2026-0001`, Amoxicillin 500mg), then ship it to the Distributor's address.
+2. **Distributor:** confirm delivery with **Receive**, then ship it to the Pharmacy (or another distributor).
+3. **Pharmacy:** confirm delivery, then **Dispense**.
+4. **Anyone, no wallet needed:** enter the batch ID in **Verify a batch** to see its status, current holder, expiry and full history. An ID that was never registered is flagged as a possible counterfeit.
+5. **Manufacturer:** recall a batch with a reason. Its holder can no longer ship or dispense it.
+6. **Admin:** grant or revoke roles under **Manage roles**.
+
+The **All batches** table lists every batch (click a row to verify it), and **Recent activity** shows every contract event as it happens.
+
+If an action is not allowed, the page explains why before MetaMask opens. For example, a manufacturer shipping straight to a pharmacy sees: "A Manufacturer can't ship to a Pharmacy. Batches only move downstream: Manufacturer to Distributor, then Distributor to another Distributor or a Pharmacy."
+
+## Running the tests
+
+```
+npm test
+```
+
+The tests use Node's built-in test runner with an in-memory Ganache chain, so they need nothing beyond `npm install`. Each test deploys a fresh contract. There are 60 tests across five files:
+
+| File | What it covers |
+| --- | --- |
+| `test/roles.test.js` | Admin-only role management, zero-address and `Role.None` validation, revoked roles losing access, `RoleGranted` and `RoleRevoked` events |
+| `test/registration.test.js` | Stored fields, first history entry, batch listing, role checks, duplicate IDs, empty and over-long IDs, empty drug name, bad and already-passed expiry dates |
+| `test/custody.test.js` | Two-step handoff (custody moves only on receive), wrong receiver, shipping before receiving, shipping twice, shipping to self, unknown IDs, every allowed and blocked route, a role revoked mid-route |
+| `test/dispense-recall.test.js` | Dispensing rules, expiry (blocked after expiry, allowed just before, receiving still allowed), recalls in every state, recall permissions and reason, recalled batches frozen |
+| `test/verification.test.js` | Counterfeit check, verification without a role, full six-step history after a complete run, unknown IDs, case-sensitive IDs, failed transactions leaving no trace, frontend ABI in sync with the contract |
+
+Every failure test checks the exact custom error and its arguments, not just that the call failed.
+
+## Deploying to Polygon Amoy
+
+1. Add Polygon Amoy to MetaMask (the page can add it for you once `config.js` points at Amoy, see step 6):
    - RPC URL: `https://rpc-amoy.polygon.technology`
    - Chain ID: `80002`
    - Currency symbol: `POL`
    - Explorer: `https://amoy.polygonscan.com`
-3. Get test POL from the Polygon faucet for each account.
+2. Get test POL for the admin account, and a little for each role account. Polygon's docs list third-party faucets such as the [Alchemy Amoy faucet](https://www.alchemy.com/faucets/polygon-amoy). Some faucets require the wallet to hold a small amount of mainnet ETH.
+3. Open [Remix](https://remix.ethereum.org) and upload both files from `contracts/`.
+4. In the Solidity Compiler tab, choose **0.8.24**, open Advanced Configurations, set **EVM Version** to `shanghai`, enable optimization (200 runs), and compile `PharmaTrace.sol`. These match `scripts/compile.js`, so the deployed bytecode matches the ABI in `frontend/abi/`.
+5. In the Deploy tab, set Environment to **Injected Provider - MetaMask** with the admin account on Amoy, deploy **PharmaTrace**, and copy its address. As the admin, call `grantRole` for each account: `1` = Manufacturer, `2` = Distributor, `3` = Pharmacy.
+6. In `frontend/config.js`, set `activeNetwork: "amoy"`, paste the address into `networks.amoy.contractAddress`, and set `networks.amoy.fromBlock` to the deployment block (shown on Polygonscan) so the activity feed loads quickly.
+7. Serve the page with `npm run web` and connect MetaMask.
 
-## Deploying the contract
-
-1. Open [Remix](https://remix.ethereum.org) and upload both files from `contracts/`.
-2. In the Solidity Compiler tab, pick version 0.8.20 or newer and compile `PharmaTrace.sol`.
-3. In the Deploy tab, set Environment to **Injected Provider - MetaMask** and make sure MetaMask is on Amoy with the admin account selected.
-4. Deploy `PharmaTrace`. The deploying account becomes the admin.
-5. Copy the deployed contract address.
-6. As the admin, call `grantRole` for each test account: `1` = Manufacturer, `2` = Distributor, `3` = Pharmacy.
-
-You can also test everything without MetaMask by choosing the **Remix VM** environment, which gives you free test accounts.
-
-## Running the frontend
-
-1. Paste the deployed address into `CONTRACT_ADDRESS` at the top of `frontend/app.js`.
-2. Serve the folder (the page loads the ABI with `fetch`, so opening the file directly will not work):
-   ```
-   cd frontend
-   python3 -m http.server 8000
-   ```
-3. Open `http://localhost:8000` and click **Connect MetaMask**. The page shows only the forms for the connected account's role.
-
-## Usage walkthrough
-
-1. **Manufacturer** registers batch `PT-2026-0001` and ships it to a distributor's address.
-2. **Distributor** confirms delivery with **Receive**, then ships it to a pharmacy (or another distributor).
-3. **Pharmacy** confirms delivery, then marks the batch as **Dispensed**.
-4. **Anyone** enters `PT-2026-0001` in **Verify a batch** to see its status, current holder and full history.
-
-If something goes wrong with a batch, the original manufacturer can **Recall** it. A recalled batch can no longer be shipped or dispensed.
-
-## Contract interface summary
+## Contract interface
 
 | Function | Caller | What it does |
 | --- | --- | --- |
 | `grantRole(address, Role)` | Admin | Assigns a role to a wallet |
 | `revokeRole(address)` | Admin | Removes a wallet's role |
+| `getRole(address)` | Anyone | Returns a wallet's role |
 | `registerBatch(batchId, drugName, manufactureDate, expiryDate)` | Manufacturer | Creates a new batch |
 | `shipBatch(batchId, to, note)` | Current custodian | Starts a handoff to the next party |
 | `receiveBatch(batchId)` | Pending receiver | Confirms delivery and takes custody |
 | `dispenseBatch(batchId)` | Pharmacy holding the batch | Marks the batch as dispensed |
 | `recallBatch(batchId, reason)` | Original manufacturer | Flags the batch as recalled |
-| `verifyBatch(batchId)` | Anyone | Returns registration status, status, manufacturer, custodian, expiry |
+| `verifyBatch(batchId)` | Anyone | Returns whether it is registered, its status, manufacturer, custodian and expiry |
+| `getBatch(batchId)` | Anyone | Returns the full batch record |
 | `getBatchHistory(batchId)` | Anyone | Returns every custody step, oldest first |
+| `totalBatches()`, `batchIdAt(index)` | Anyone | List all batches |
 
-Full details are in [`contracts/IPharmaTrace.sol`](contracts/IPharmaTrace.sol) and [`docs/architecture.md`](docs/architecture.md).
+### Errors
 
-## Project status
+All failures revert with a custom error declared in `IPharmaTrace.sol`:
 
-This is the design-milestone draft. The contract interface and core workflow are in place and compile without warnings. Planned next steps:
+| Error | When |
+| --- | --- |
+| `NotAdmin()` | A non-admin tries to manage roles |
+| `WrongRole(required, actual)` | The caller's role does not match the function |
+| `BatchAlreadyExists(batchId)` | Registering an ID that is taken |
+| `BatchNotFound(batchId)` | Acting on an ID that was never registered |
+| `NotCustodian()` | Shipping or dispensing a batch you do not hold |
+| `NotPendingReceiver()` | Receiving a batch that was not shipped to you |
+| `NotManufacturer()` | Recalling a batch another manufacturer registered |
+| `InvalidStatus(current)` | The batch's state does not allow the action |
+| `InvalidRoute(fromRole, toRole)` | Shipping upstream, sideways or to a wallet with no role |
+| `BatchExpired(expiryDate)` | Shipping or dispensing after expiry |
+| `InvalidInput(reason)` | Empty or too-long ID, empty drug name or recall reason, bad dates, shipping to yourself, zero address |
 
-- Deploy to Amoy and record the contract address here.
-- Unit tests for each role and for unauthorized actions.
-- Friendlier error messages and live updates in the frontend.
-- Decide how to handle expired batches.
+## Design decisions
+
+- **Interface and implementation are split.** `IPharmaTrace.sol` holds the shared types, errors, events and signatures. `PharmaTrace.sol` holds the logic. The frontend ABI and the tests use the same definitions.
+- **Simple role mapping instead of a library.** Each wallet has exactly one role and only the admin assigns roles, so a mapping and two modifiers (`onlyAdmin`, `onlyRole`) are enough and easy to audit.
+- **Batches keyed by `keccak256(batchId)`.** Lookups by the string printed on the package are cheap and fixed size, and the readable ID is still stored for display.
+- **Two-step handoff.** The history records both the shipment and the confirmed delivery, and custody never moves without the receiver's signature.
+- **Expiry rule.** Expired batches cannot be shipped or dispensed. Receiving is still allowed, so goods already on the road can be accepted and then held or recalled instead of being stuck in transit.
+- **Only provenance data on-chain.** IDs, names, dates, status, custodians and history. The UI and convenience checks stay off-chain.
+- **Compiler settings.** Solidity 0.8.24 with EVM version `shanghai` and the optimizer on. Shanghai works on both Ganache and Amoy, so one build runs everywhere.
+
+## Error handling in the web page
+
+- Before every transaction, the page simulates the call against the chain. If the contract would reject it, the custom error is decoded and shown in plain English, and MetaMask never opens.
+- Addresses are checked before anything is sent.
+- MetaMask cancellations, missing funds and out-of-sync transaction counts each get their own message.
+- Batch data from the chain is always inserted as text, never as HTML, so a batch ID or note cannot inject script into the page.
+
+## Known limitations
+
+- A single admin key controls roles. A production system would use a multisig or a governance process.
+- The activity feed polls for events every few seconds rather than using a websocket subscription. This works the same on Ganache and on public RPC endpoints.
+- Batch IDs are case-sensitive, so `PT-2026-0001` and `pt-2026-0001` are different batches.
+- Documents such as certificates of analysis are not stored. A natural extension is to store them off-chain (for example on IPFS) and keep only their hash on-chain.
 
 ## References
 

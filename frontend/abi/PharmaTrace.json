@@ -18,6 +18,17 @@
   {
     "inputs": [
       {
+        "internalType": "uint64",
+        "name": "expiryDate",
+        "type": "uint64"
+      }
+    ],
+    "name": "BatchExpired",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "string",
         "name": "batchId",
         "type": "string"
@@ -72,6 +83,11 @@
   {
     "inputs": [],
     "name": "NotCustodian",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotManufacturer",
     "type": "error"
   },
   {
@@ -275,6 +291,19 @@
     ],
     "name": "RoleRevoked",
     "type": "event"
+  },
+  {
+    "inputs": [],
+    "name": "MAX_BATCH_ID_LENGTH",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
   },
   {
     "inputs": [],
