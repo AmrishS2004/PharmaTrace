@@ -10,23 +10,26 @@
 </head>
 <body>
   <!--
-    PharmaTrace web interface (draft).
-    Each section below maps to one group of contract functions.
-    Sections are shown or hidden based on the connected wallet's role.
+    PharmaTrace web interface.
+    Anyone can verify a batch and browse batches without a wallet (read-only).
+    Connecting MetaMask shows only the forms the connected wallet's role may use.
   -->
   <header>
     <h1>PharmaTrace</h1>
-    <p>Pharmaceutical batch provenance on Polygon Amoy</p>
+    <p>Pharmaceutical batch provenance on <span id="networkLabel">a blockchain</span></p>
+    <p class="muted">Contract: <code id="contractAddress">not configured</code></p>
     <button id="connectBtn">Connect MetaMask</button>
-    <p id="walletInfo">Not connected</p>
+    <p id="walletInfo">Not connected. You can still verify batches without a wallet.</p>
   </header>
 
   <main>
-    <!-- Anyone (including consumers with no role): verifyBatch + getBatchHistory -->
+    <!-- Anyone, including consumers with no wallet: verifyBatch + getBatch + getBatchHistory -->
     <section id="verifySection">
       <h2>Verify a batch</h2>
-      <input id="verifyId" placeholder="Batch ID, e.g. PT-2026-0001" />
-      <button id="verifyBtn">Verify</button>
+      <form id="verifyForm">
+        <input id="verifyId" placeholder="Batch ID, e.g. PT-2026-0001" required />
+        <button type="submit">Verify</button>
+      </form>
       <div id="verifyResult"></div>
       <ol id="historyList"></ol>
     </section>
@@ -34,57 +37,90 @@
     <!-- Admin only: grantRole / revokeRole -->
     <section id="adminSection" class="role-section" hidden>
       <h2>Manage roles</h2>
-      <input id="roleAddress" placeholder="Wallet address" />
-      <select id="roleSelect">
-        <option value="1">Manufacturer</option>
-        <option value="2">Distributor</option>
-        <option value="3">Pharmacy</option>
-      </select>
-      <button id="grantBtn">Grant role</button>
-      <button id="revokeBtn">Revoke role</button>
+      <form id="roleForm">
+        <input id="roleAddress" placeholder="Wallet address (0x...)" required />
+        <select id="roleSelect">
+          <option value="1">Manufacturer</option>
+          <option value="2">Distributor</option>
+          <option value="3">Pharmacy</option>
+        </select>
+        <button type="submit" id="grantBtn">Grant role</button>
+        <button type="button" id="revokeBtn">Revoke role</button>
+      </form>
     </section>
 
     <!-- Manufacturer: registerBatch / recallBatch -->
     <section id="manufacturerSection" class="role-section" hidden>
       <h2>Register a batch</h2>
-      <input id="regId" placeholder="Batch ID" />
-      <input id="regDrug" placeholder="Drug name" />
-      <label>Manufacture date <input id="regMfgDate" type="date" /></label>
-      <label>Expiry date <input id="regExpDate" type="date" /></label>
-      <button id="registerBtn">Register</button>
+      <form id="registerForm">
+        <input id="regId" placeholder="Batch ID" maxlength="64" required />
+        <input id="regDrug" placeholder="Drug name" required />
+        <label>Manufacture date <input id="regMfgDate" type="date" required /></label>
+        <label>Expiry date <input id="regExpDate" type="date" required /></label>
+        <button type="submit">Register</button>
+      </form>
 
       <h2>Recall a batch</h2>
-      <input id="recallId" placeholder="Batch ID" />
-      <input id="recallReason" placeholder="Reason" />
-      <button id="recallBtn">Recall</button>
+      <form id="recallForm">
+        <input id="recallId" placeholder="Batch ID" required />
+        <input id="recallReason" placeholder="Reason, e.g. contamination found" required />
+        <button type="submit">Recall</button>
+      </form>
     </section>
 
     <!-- Manufacturer and Distributor: shipBatch -->
     <section id="shipSection" class="role-section" hidden>
       <h2>Ship a batch</h2>
-      <input id="shipId" placeholder="Batch ID" />
-      <input id="shipTo" placeholder="Receiver wallet address" />
-      <input id="shipNote" placeholder="Note (optional), e.g. tracking number" />
-      <button id="shipBtn">Ship</button>
+      <form id="shipForm">
+        <input id="shipId" placeholder="Batch ID" required />
+        <input id="shipTo" placeholder="Receiver wallet address (0x...)" required />
+        <input id="shipNote" placeholder="Note (optional), e.g. tracking number" />
+        <button type="submit">Ship</button>
+      </form>
+      <p class="hint" id="shipHint"></p>
     </section>
 
     <!-- Distributor and Pharmacy: receiveBatch -->
     <section id="receiveSection" class="role-section" hidden>
       <h2>Confirm delivery</h2>
-      <input id="receiveId" placeholder="Batch ID" />
-      <button id="receiveBtn">Receive</button>
+      <form id="receiveForm">
+        <input id="receiveId" placeholder="Batch ID" required />
+        <button type="submit">Receive</button>
+      </form>
     </section>
 
     <!-- Pharmacy: dispenseBatch -->
     <section id="pharmacySection" class="role-section" hidden>
       <h2>Dispense a batch</h2>
-      <input id="dispenseId" placeholder="Batch ID" />
-      <button id="dispenseBtn">Dispense</button>
+      <form id="dispenseForm">
+        <input id="dispenseId" placeholder="Batch ID" required />
+        <button type="submit">Dispense</button>
+      </form>
     </section>
 
-    <p id="txStatus"></p>
+    <p id="txStatus" role="status"></p>
+
+    <!-- Anyone: totalBatches + batchIdAt + getBatch -->
+    <section id="batchesSection">
+      <h2>All batches</h2>
+      <table id="batchTable">
+        <thead>
+          <tr><th>Batch ID</th><th>Drug</th><th>Status</th><th>Current holder</th><th>Expires</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p class="muted" id="batchEmpty">No batches registered yet.</p>
+    </section>
+
+    <!-- Anyone: contract events, refreshed automatically -->
+    <section id="activitySection">
+      <h2>Recent activity</h2>
+      <ul id="activityList"></ul>
+      <p class="muted" id="activityEmpty">No activity yet.</p>
+    </section>
   </main>
 
+  <script src="config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
